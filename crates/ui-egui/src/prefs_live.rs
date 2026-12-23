@@ -206,8 +206,8 @@ pub fn dropped_files(app: &mut EffectcraftApp, ui: &egui::Ui, bounds: Rect) {
     }
 }
 
-/// Re-read the system's free memory every 30 s (cache budgets follow it; on Windows each
-/// reading starts PowerShell in the background, so it isn't done more often).
+/// Re-read the system's free memory every 30 s (cache budgets follow it; on macOS each
+/// reading starts a program in the background, so it isn't done more often).
 pub(crate) fn memory_watch(app: &mut EffectcraftApp, ctx: &egui::Context, now: f64) {
     let id = egui::Id::unique("prefs-memory-watch");
     // While free disk space keeps frames and layers out of the disk cache, the idle passes ask

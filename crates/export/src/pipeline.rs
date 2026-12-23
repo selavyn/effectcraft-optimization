@@ -826,7 +826,7 @@ impl<'a> Cx<'a> {
             return None;
         }
         // Read outside the lock: the allocator report walks every allocation, and reading the
-        // system's memory can take a second (PowerShell on Windows).
+        // system's memory can start a program (`vm_stat` on macOS).
         let frame = self.job.accel.and_then(|a| a.frame_memory()).map(|m| m.frame);
         let free = self.job.options.free_memory.and_then(|read| read());
         let n = auto_cpu_frames(frame, free, rayon::current_num_threads());

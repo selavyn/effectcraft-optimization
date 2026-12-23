@@ -1626,8 +1626,8 @@ fn memory_tick_never_waits_for_the_system() {
         let _ = held.recv();
         Some(reading)
     });
-    // Reading the system's memory starts PowerShell on Windows (about a second): the UI thread
-    // only takes the last reading.
+    // Reading the system's memory can start a program (`vm_stat` on macOS): the UI thread only
+    // takes the last reading.
     s.memory_tick();
     s.memory_tick();
     assert_eq!(s.sys_memory, None, "a reading still running is not waited for");
