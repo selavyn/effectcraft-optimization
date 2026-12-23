@@ -342,6 +342,27 @@ pub fn gaussian_is_exact(sigma_x: f64, sigma_y: f64) -> bool {
 /// Pixels per tile of [`gauss_pass`]'s vertical pass.
 const TILE: usize = 128;
 
+/// Add each tap (a weight and its input row), from column `x0` on, to `acc`, in order. Four taps
+/// at a time: the sums are loaded and stored once for the four instead of once per tap.
+fn add_taps(acc: &mut [[f64; 4]], taps: &[(f64, &[Px])], x0: usize) {
+    let (fours, rest) = taps.as_chunks::<4>();
+    for [(w0, r0), (w1, r1), (w2, r2), (w3, r3)] in fours {
+        let rows = r0[x0..].iter().zip(&r1[x0..]).zip(&r2[x0..]).zip(&r3[x0..]);
+        for (a, (((p0, p1), p2), p3)) in acc.iter_mut().zip(rows) {
+            for c in 0..4 {
+                a[c] = a[c] + p0[c] as f64 * w0 + p1[c] as f64 * w1 + p2[c] as f64 * w2 + p3[c] as f64 * w3;
+            }
+        }
+    }
+    for (wt, row) in rest {
+        for (a, p) in acc.iter_mut().zip(&row[x0..]) {
+            for c in 0..4 {
+                a[c] += p[c] as f64 * wt;
+            }
+        }
+    }
+}
+
 /// One separable pass of a sampled Gaussian (radius 3 sigma) along x or y.
 fn gauss_pass(img: &Image, sigma: f64, vertical: bool, repeat: bool) -> Image {
     // Below 1e-3 the kernel is the identity in f64; tiny sigmas would also make 2σ² underflow to 0 (NaN taps).
@@ -360,33 +381,25 @@ fn gauss_pass(img: &Image, sigma: f64, vertical: bool, repeat: bool) -> Image {
     if vertical {
         // Row by row: each output row adds whole input rows (contiguous, vectorises), instead of
         // walking a column per pixel (a strided read per tap).
-        out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            // 128 pixels at a time: the f64 sums (4 KB) stay in L1 across the taps.
-            for (t, out_tile) in row.chunks_mut(TILE).enumerate() {
-                let x0 = t * TILE;
-                let mut acc = [[0.0f64; 4]; TILE];
-                for (i, &wt) in k.iter().enumerate() {
-                    let sy = y as i64 + i as i64 - r;
-                    let sy = if repeat {
-                        sy.clamp(0, h as i64 - 1)
-                    } else if sy < 0 || sy >= h as i64 {
-                        continue;
-                    } else {
-                        sy
-                    };
-                    let start = sy as usize * w + x0;
-                    let Some(src) = img.data.get(start..start + out_tile.len()) else { continue };
-                    for (a, p) in acc.iter_mut().zip(src) {
-                        for c in 0..4 {
-                            a[c] += p[c] as f64 * wt;
-                        }
+        out.data.par_chunks_mut(w).enumerate().for_each_init(
+            || Vec::with_capacity(k.len()),
+            |taps: &mut Vec<(f64, &[Px])>, (y, row)| {
+                taps.clear();
+                taps.extend((y as i64 - r..).zip(&k).filter_map(|(sy, &wt)| {
+                    let sy = if repeat { sy.clamp(0, h as i64 - 1) } else { sy };
+                    let start = usize::try_from(sy).ok().filter(|&sy| sy < h)? * w;
+                    Some((wt, img.data.get(start..start + w)?))
+                }));
+                // 128 pixels at a time: the f64 sums (4 KB) stay in L1 across the taps.
+                for (t, out_tile) in row.chunks_mut(TILE).enumerate() {
+                    let mut acc = [[0.0f64; 4]; TILE];
+                    add_taps(&mut acc[..out_tile.len()], taps, t * TILE);
+                    for (o, a) in out_tile.iter_mut().zip(acc.iter()) {
+                        *o = a.map(|v| v as f32);
                     }
                 }
-                for (o, a) in out_tile.iter_mut().zip(acc.iter()) {
-                    *o = a.map(|v| v as f32);
-                }
-            }
-        });
+            },
+        );
         return out;
     }
     let n = k.len();
