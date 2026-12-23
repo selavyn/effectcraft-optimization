@@ -47,6 +47,8 @@ half = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = { workspace = true }
+# The system's memory and disk space without starting a program (already used by the desktop app).
+winsafe = { version = "=0.0.29", default-features = false, features = ["kernel"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

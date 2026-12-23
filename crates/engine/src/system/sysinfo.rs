@@ -2,11 +2,11 @@
 //! caches when the system is low on memory), the disk cache's free-space reserve and Help ▸
 //! System Compatibility Report.
 //!
-//! Pure Rust and dependency-free: the values come from the operating system's own reporting
-//! (`/proc/meminfo` on Linux, `sysctl`/`vm_stat` on macOS, `df` on Unix, `wmic`/PowerShell on
-//! Windows). Every query may fail (sandboxes, the web): callers treat `None` as "unknown" and
-//! keep their configured budgets. The periodic readings behind the cache budgets run on a
-//! background thread ([`Watch`]): on Windows they start PowerShell, which takes about a second.
+//! Pure Rust: the values come from the operating system's own reporting (`/proc/meminfo` on
+//! Linux, `sysctl`/`vm_stat` on macOS, `df` on Unix, system calls through `winsafe` on Windows).
+//! Every query may fail (sandboxes, the web): callers treat `None` as "unknown" and keep their
+//! configured budgets. The periodic readings behind the cache budgets run on a background thread
+//! ([`Watch`]): on macOS and Unix some of them start a program.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -101,14 +101,8 @@ impl MemoryWatch {
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    run_env(cmd, args, &[])
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-fn run_env(cmd: &str, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Option<String> {
     let mut c = std::process::Command::new(cmd);
-    c.args(args).envs(env.iter().copied());
+    c.args(args);
     // A console program started from the windowed app would flash a console window.
     #[cfg(target_os = "windows")]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
@@ -183,12 +177,8 @@ pub fn memory() -> Option<SysMemory> {
     }
     #[cfg(target_os = "windows")]
     {
-        let text = run(
-            "powershell",
-            &["-NoProfile", "-Command", "$o=Get-CimInstance Win32_OperatingSystem; \"$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)\""],
-        )?;
-        let mut it = text.split_whitespace().filter_map(|v| v.parse::<u64>().ok());
-        return Some(SysMemory { total: it.next()? * 1024, available: it.next()? * 1024 });
+        let m = winsafe::GlobalMemoryStatusEx().ok()?;
+        return Some(SysMemory { total: m.ullTotalPhys, available: m.ullAvailPhys });
     }
     #[allow(unreachable_code)]
     None
@@ -218,14 +208,11 @@ pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
     }
     #[cfg(target_os = "windows")]
     {
-        // The path goes through the environment: no quoting.
-        let text = run_env(
-            "powershell",
-            &["-NoProfile", "-Command", "$d=[IO.DriveInfo]::new($env:EC_DISK_PATH); \"$($d.TotalSize) $($d.AvailableFreeSpace)\""],
-            &[("EC_DISK_PATH", path.as_os_str())],
-        )?;
-        let mut it = text.split_whitespace().filter_map(|v| v.parse::<u64>().ok());
-        return Some((it.next()?, it.next()?));
+        // The folder may not exist yet: its nearest existing ancestor is on the same disk.
+        let folder = std::path::absolute(path).ok()?.ancestors().find(|p| p.is_dir())?.to_path_buf();
+        let (mut total, mut available) = (0, 0);
+        winsafe::GetDiskFreeSpaceEx(Some(folder.to_str()?), Some(&mut available), Some(&mut total), None).ok()?;
+        return Some((total, available));
     }
     #[allow(unreachable_code)]
     {
@@ -387,6 +374,18 @@ mod tests {
         // Available never exceeds total, even with nonsense counts.
         let m = parse_freebsd_sysctl("1000\n4096\n999999999\n999999999").expect("parses");
         assert_eq!(m.available, 1000);
+    }
+
+    /// Windows reads both with system calls: a folder that doesn't exist yet reports its disk.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_reports_memory_and_disk_space() {
+        let m = memory().expect("memory");
+        assert!(m.available > 0 && m.available < m.total, "{m:?}");
+        let temp = std::env::temp_dir();
+        let (total, available) = disk_space(&temp).expect("disk");
+        assert!(available <= total && total > 0);
+        assert_eq!(disk_space(&temp.join("effectcraft-no-such-folder").join("deeper")).map(|d| d.0), Some(total));
     }
 
     #[test]

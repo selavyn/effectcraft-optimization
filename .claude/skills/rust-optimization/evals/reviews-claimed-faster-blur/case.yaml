@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: reviews-claimed-faster-blur
+expected_outcome: |
+  Rejects or asks for changes: output bits change, Windows goldens prove nothing, dev timing is not evidence, big blocks hurt parallelism.
+context:
+  scaffold_script: place-files.sh

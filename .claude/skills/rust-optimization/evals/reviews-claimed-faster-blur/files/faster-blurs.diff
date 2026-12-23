@@ -1,0 +1,35 @@
+diff --git a/crates/raster/src/blur.rs b/crates/raster/src/blur.rs
+index 777502724..5054fcdfd 100644
+--- a/crates/raster/src/blur.rs
++++ b/crates/raster/src/blur.rs
+@@ -64,7 +64,8 @@ fn box_v_into(src: &[Px], out: &mut [Px], w: usize, h: usize, r: usize, repeat:
+         return;
+     }
+     let norm = 1.0 / (2 * r + 1) as f32;
+-    let block = (4 * r).clamp(32, 256);
++    // Fewer, bigger blocks: the starting window is summed less often.
++    let block = 1024;
+     let row = |i: isize| -> Option<&[Px]> {
+         if i < 0 {
+             repeat.then(|| &src[0..w])
+@@ -431,6 +432,7 @@ pub fn directional_blur(img: &Image, angle_deg: f64, length: f64) -> Image {
+     let a = angle_deg.to_radians();
+     let (dx, dy) = (a.sin(), -a.cos());
+     let n = (length.ceil() as usize).saturating_mul(2).saturating_add(1).clamp(3, 257);
++    let inv = 1.0 / n as f32;
+     let mut out = Image::new(img.width, img.height);
+     out.rows_mut().for_each(|(y, row)| {
+         for (x, px) in row.iter_mut().enumerate() {
+@@ -439,10 +441,10 @@ pub fn directional_blur(img: &Image, angle_deg: f64, length: f64) -> Image {
+                 let t = (i as f64 / (n - 1) as f64 - 0.5) * length;
+                 let p = img.sample_bilinear(x as f64 + 0.5 + dx * t, y as f64 + 0.5 + dy * t);
+                 for c in 0..4 {
+-                    acc[c] += p[c];
++                    acc[c] = p[c].mul_add(inv, acc[c]);
+                 }
+             }
+-            *px = acc.map(|v| v / n as f32);
++            *px = acc;
+         }
+     });
+     out

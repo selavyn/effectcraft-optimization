@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: plans-windows-export-measurement
+expected_outcome: |
+  A runnable PowerShell plan that gets CPU time and peak memory despite xtask bench giving wall time only on Windows, plus a pixel comparison.
